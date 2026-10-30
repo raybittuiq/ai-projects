@@ -1,45 +1,50 @@
+"""
+Tests for the ask CLI.
+
+We never call the real API here (that costs money and needs a key).
+Instead we build a tiny fake client that pretends to stream an answer.
+"""
+
 from types import SimpleNamespace
 
 import pytest
 
 from ask_cli import cli
 
+# ---------------------------------------------------------------------------
+# A fake Anthropic client
+# ---------------------------------------------------------------------------
+
+class FakeBlock:
+    """Pretends to be one content block (like a text block) in Claude's reply."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def model_dump(self, **kwargs):
+        return self.data
+
 
 class FakeStream:
-    def __init__(self, chunks, final):
-        self.text_stream = chunks
-        self._final = final
+    """Pretends to be what client.beta.messages.stream(...) returns."""
 
+    def __init__(self, text_pieces, final_message):
+        self.text_stream = text_pieces
+        self.final_message = final_message
+
+    # These two methods let it be used in a "with ... as stream:" block.
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc_info):
         return False
 
     def get_final_message(self):
-        return self._final
+        return self.final_message
 
 
-class FakeBlock:
-    def __init__(self, data):
-        self._data = data
-
-    def model_dump(self, **_):
-        return self._data
-
-
-def fake_client(final, chunks=("Hi",)):
-    calls = []
-
-    def stream(**request):
-        calls.append(request)
-        return FakeStream(list(chunks), final)
-
-    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
-    return client, calls
-
-
-def final_message(stop_reason="end_turn", text="Hi", stop_details=None):
+def make_final_message(stop_reason="end_turn", text="Hi", stop_details=None):
+    """Build a fake finished message with one text block."""
     return SimpleNamespace(
         stop_reason=stop_reason,
         stop_details=stop_details,
@@ -47,67 +52,112 @@ def final_message(stop_reason="end_turn", text="Hi", stop_details=None):
     )
 
 
-def test_ask_once_streams_and_appends_turn(capsys):
-    client, calls = fake_client(final_message())
-    messages = []
-    ok = cli.ask_once(client, messages, "hello?", "be brief", {"effort": "low"})
+def make_fake_client(final_message, text_pieces=("Hi",)):
+    """
+    Build a fake client. Every request it receives is stored in `requests`,
+    so a test can check what we would have sent to the API.
+    """
+    requests = []
 
-    assert ok
+    def fake_stream(**request):
+        requests.append(request)
+        return FakeStream(list(text_pieces), final_message)
+
+    messages = SimpleNamespace(stream=fake_stream)
+    beta = SimpleNamespace(messages=messages)
+    client = SimpleNamespace(beta=beta)
+    return client, requests
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def test_answer_is_printed_and_returned(capsys):
+    client, requests = make_fake_client(make_final_message())
+
+    reply = cli.ask_claude(client, [], "hello?", "be brief", {"effort": "low"})
+
+    # The streamed text was printed, followed by a newline.
     assert capsys.readouterr().out == "Hi\n"
-    assert messages == [
-        {"role": "user", "content": "hello?"},
-        {"role": "assistant", "content": [{"type": "text", "text": "Hi"}]},
-    ]
-    request = calls[0]
-    assert request["system"] == "be brief"
-    assert request["fallbacks"] == "default"
-    assert request["betas"] == [cli.FALLBACK_BETA]
+    # The reply comes back as plain dicts, ready to save.
+    assert reply == [{"type": "text", "text": "Hi"}]
+
+    # Check what we sent.
+    sent = requests[0]
+    assert sent["system"] == "be brief"
+    assert sent["messages"] == [{"role": "user", "content": "hello?"}]
+    assert sent["fallbacks"] == "default"
+    assert sent["betas"] == [cli.FALLBACK_BETA]
 
 
-def test_ask_once_sends_prior_history():
-    client, calls = fake_client(final_message())
-    messages = [
+def test_earlier_messages_are_sent_again():
+    client, requests = make_fake_client(make_final_message())
+    history = [
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": [{"type": "text", "text": "one"}]},
     ]
-    cli.ask_once(client, messages, "second", None, {"effort": "low"})
 
-    assert [m["content"] for m in calls[0]["messages"]][:2] == ["first", [{"type": "text", "text": "one"}]]
-    assert "system" not in calls[0]
-    assert len(messages) == 4
+    cli.ask_claude(client, history, "second", None, {"effort": "low"})
+
+    sent_messages = requests[0]["messages"]
+    assert len(sent_messages) == 3
+    assert sent_messages[0]["content"] == "first"
+    assert sent_messages[2]["content"] == "second"
+    # No system prompt -> the "system" field is left out.
+    assert requests[0]["system"] is cli.anthropic.omit
 
 
-def test_refusal_leaves_history_unchanged(capsys):
+def test_refusal_returns_none(capsys):
     details = SimpleNamespace(category="cyber")
-    client, _ = fake_client(final_message(stop_reason="refusal", stop_details=details), chunks=())
-    messages = []
+    final_message = make_final_message(stop_reason="refusal", stop_details=details)
+    client, _ = make_fake_client(final_message, text_pieces=())
 
-    assert not cli.ask_once(client, messages, "q", None, {"effort": "low"})
-    assert messages == []
+    reply = cli.ask_claude(client, [], "q", None, {"effort": "low"})
+
+    assert reply is None
     assert "[refused: cyber]" in capsys.readouterr().err
 
 
-def test_history_round_trip(tmp_path):
-    path = tmp_path / "chats" / "c.json"
-    assert cli.load_history(path) == []
-    messages = [{"role": "user", "content": "hi"}]
-    cli.save_history(path, messages)
-    assert cli.load_history(path) == messages
+def test_remember_turn_adds_question_and_reply():
+    history = []
+    cli.remember_turn(history, "hi", [{"type": "text", "text": "hello"}])
+
+    assert history == [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": [{"type": "text", "text": "hello"}]},
+    ]
 
 
-def test_json_mode_sets_schema_format():
-    config = cli.build_output_config("medium", cli.DEFAULT_JSON_SCHEMA)
-    assert config == {
+def test_history_is_saved_and_loaded(tmp_path):
+    history_file = tmp_path / "chats" / "test.json"
+
+    # Nothing saved yet -> empty list.
+    assert cli.load_history(history_file) == []
+
+    history = [{"role": "user", "content": "hi"}]
+    cli.save_history(history_file, history)
+    assert cli.load_history(history_file) == history
+
+
+def test_json_flag_adds_the_schema():
+    with_json = cli.build_output_config("medium", cli.DEFAULT_JSON_SCHEMA)
+    assert with_json == {
         "effort": "medium",
         "format": {"type": "json_schema", "schema": cli.DEFAULT_JSON_SCHEMA},
     }
-    assert cli.build_output_config("low", None) == {"effort": "low"}
+
+    without_json = cli.build_output_config("low", None)
+    assert without_json == {"effort": "low"}
 
 
 @pytest.mark.parametrize(
     "argv",
-    [["-s", "x", "--system-file", "f", "q"], ["--schema", "s.json", "q"]],
+    [
+        ["-s", "x", "--system-file", "f", "q"],  # two system prompts at once
+        ["--schema", "s.json", "q"],  # --schema without --json
+    ],
 )
-def test_conflicting_flags_rejected(argv):
+def test_bad_flag_combinations_are_rejected(argv):
     with pytest.raises(SystemExit):
         cli.parse_args(argv)
