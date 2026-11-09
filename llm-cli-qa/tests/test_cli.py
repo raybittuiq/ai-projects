@@ -12,61 +12,39 @@ import pytest
 from ask_cli import cli
 
 # ---------------------------------------------------------------------------
-# A fake Anthropic client
+# A fake OpenAI client
 # ---------------------------------------------------------------------------
 
-class FakeBlock:
-    """Pretends to be one content block (like a text block) in Claude's reply."""
-
-    def __init__(self, data):
-        self.data = data
-
-    def model_dump(self, **kwargs):
-        return self.data
+def make_chunk(content=None, refusal=None, finish_reason=None):
+    """Build one fake streamed chunk, shaped like OpenAI's ChatCompletionChunk."""
+    delta = SimpleNamespace(content=content, refusal=refusal)
+    choice = SimpleNamespace(delta=delta, finish_reason=finish_reason)
+    return SimpleNamespace(choices=[choice])
 
 
-class FakeStream:
-    """Pretends to be what client.beta.messages.stream(...) returns."""
-
-    def __init__(self, text_pieces, final_message):
-        self.text_stream = text_pieces
-        self.final_message = final_message
-
-    # These two methods let it be used in a "with ... as stream:" block.
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc_info):
-        return False
-
-    def get_final_message(self):
-        return self.final_message
-
-
-def make_final_message(stop_reason="end_turn", text="Hi", stop_details=None):
-    """Build a fake finished message with one text block."""
-    return SimpleNamespace(
-        stop_reason=stop_reason,
-        stop_details=stop_details,
-        content=[FakeBlock({"type": "text", "text": text})],
-    )
-
-
-def make_fake_client(final_message, text_pieces=("Hi",)):
+def make_fake_client(chunks):
     """
-    Build a fake client. Every request it receives is stored in `requests`,
-    so a test can check what we would have sent to the API.
+    Build a fake client whose chat.completions.create() returns our chunks.
+    Every request it receives is stored in `requests`, so a test can check
+    what we would have sent to the API.
     """
     requests = []
 
-    def fake_stream(**request):
+    def fake_create(**request):
         requests.append(request)
-        return FakeStream(list(text_pieces), final_message)
+        return iter(chunks)
 
-    messages = SimpleNamespace(stream=fake_stream)
-    beta = SimpleNamespace(messages=messages)
-    client = SimpleNamespace(beta=beta)
+    completions = SimpleNamespace(create=fake_create)
+    chat = SimpleNamespace(completions=completions)
+    client = SimpleNamespace(chat=chat)
     return client, requests
+
+
+def ask(client, history=None, question="hello?", system_prompt=None):
+    """Small helper so each test doesn't repeat every argument."""
+    if history is None:
+        history = []
+    return cli.ask_model(client, "test-model", history, question, system_prompt, "low", cli.openai.omit)
 
 
 # ---------------------------------------------------------------------------
@@ -74,58 +52,66 @@ def make_fake_client(final_message, text_pieces=("Hi",)):
 # ---------------------------------------------------------------------------
 
 def test_answer_is_printed_and_returned(capsys):
-    client, requests = make_fake_client(make_final_message())
+    chunks = [make_chunk("Hel"), make_chunk("lo"), make_chunk(finish_reason="stop")]
+    client, requests = make_fake_client(chunks)
 
-    reply = cli.ask_claude(client, [], "hello?", "be brief", {"effort": "low"})
+    answer = ask(client, system_prompt="be brief")
 
-    # The streamed text was printed, followed by a newline.
-    assert capsys.readouterr().out == "Hi\n"
-    # The reply comes back as plain dicts, ready to save.
-    assert reply == [{"type": "text", "text": "Hi"}]
+    # The streamed pieces were printed one after another, then a newline.
+    assert capsys.readouterr().out == "Hello\n"
+    # The pieces are glued into one answer string.
+    assert answer == "Hello"
 
-    # Check what we sent.
+    # Check what we sent: the system prompt goes first, as a "developer" message.
     sent = requests[0]
-    assert sent["system"] == "be brief"
-    assert sent["messages"] == [{"role": "user", "content": "hello?"}]
-    assert sent["fallbacks"] == "default"
-    assert sent["betas"] == [cli.FALLBACK_BETA]
+    assert sent["model"] == "test-model"
+    assert sent["stream"] is True
+    assert sent["messages"] == [
+        {"role": "developer", "content": "be brief"},
+        {"role": "user", "content": "hello?"},
+    ]
 
 
 def test_earlier_messages_are_sent_again():
-    client, requests = make_fake_client(make_final_message())
+    client, requests = make_fake_client([make_chunk("ok", finish_reason="stop")])
     history = [
         {"role": "user", "content": "first"},
-        {"role": "assistant", "content": [{"type": "text", "text": "one"}]},
+        {"role": "assistant", "content": "one"},
     ]
 
-    cli.ask_claude(client, history, "second", None, {"effort": "low"})
+    ask(client, history=history, question="second")
 
-    sent_messages = requests[0]["messages"]
-    assert len(sent_messages) == 3
-    assert sent_messages[0]["content"] == "first"
-    assert sent_messages[2]["content"] == "second"
-    # No system prompt -> the "system" field is left out.
-    assert requests[0]["system"] is cli.anthropic.omit
+    # No system prompt -> no developer message, just history + new question.
+    assert requests[0]["messages"] == [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "one"},
+        {"role": "user", "content": "second"},
+    ]
 
 
 def test_refusal_returns_none(capsys):
-    details = SimpleNamespace(category="cyber")
-    final_message = make_final_message(stop_reason="refusal", stop_details=details)
-    client, _ = make_fake_client(final_message, text_pieces=())
+    client, _ = make_fake_client([make_chunk(refusal="I can't help with that.", finish_reason="stop")])
 
-    reply = cli.ask_claude(client, [], "q", None, {"effort": "low"})
+    answer = ask(client)
 
-    assert reply is None
-    assert "[refused: cyber]" in capsys.readouterr().err
+    assert answer is None
+    assert "[refused: I can't help with that.]" in capsys.readouterr().err
 
 
-def test_remember_turn_adds_question_and_reply():
+def test_content_filter_returns_none(capsys):
+    client, _ = make_fake_client([make_chunk(finish_reason="content_filter")])
+
+    assert ask(client) is None
+    assert "content filter" in capsys.readouterr().err
+
+
+def test_remember_turn_adds_question_and_answer():
     history = []
-    cli.remember_turn(history, "hi", [{"type": "text", "text": "hello"}])
+    cli.remember_turn(history, "hi", "hello")
 
     assert history == [
         {"role": "user", "content": "hi"},
-        {"role": "assistant", "content": [{"type": "text", "text": "hello"}]},
+        {"role": "assistant", "content": "hello"},
     ]
 
 
@@ -141,14 +127,13 @@ def test_history_is_saved_and_loaded(tmp_path):
 
 
 def test_json_flag_adds_the_schema():
-    with_json = cli.build_output_config("medium", cli.DEFAULT_JSON_SCHEMA)
-    assert with_json == {
-        "effort": "medium",
-        "format": {"type": "json_schema", "schema": cli.DEFAULT_JSON_SCHEMA},
-    }
+    response_format = cli.build_response_format(cli.DEFAULT_JSON_SCHEMA)
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["schema"] == cli.DEFAULT_JSON_SCHEMA
+    assert response_format["json_schema"]["strict"] is True
 
-    without_json = cli.build_output_config("low", None)
-    assert without_json == {"effort": "low"}
+    # Without --json we leave response_format out of the request.
+    assert cli.build_response_format(None) is cli.openai.omit
 
 
 @pytest.mark.parametrize(

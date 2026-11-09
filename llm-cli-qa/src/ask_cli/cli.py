@@ -1,6 +1,6 @@
 """
-ask - a small command-line tool that sends a question to Claude and prints
-the answer while Claude is still writing it (this is called "streaming").
+ask - a small command-line tool that sends a question to an OpenAI model and
+prints the answer while the model is still writing it (this is called "streaming").
 
 Examples:
     ask "What is a vector database?"
@@ -15,23 +15,19 @@ import json
 import sys
 from pathlib import Path
 
-import anthropic
+import openai
 
 # ---------------------------------------------------------------------------
 # Settings - change these to experiment
 # ---------------------------------------------------------------------------
 
-# Which Claude model we talk to.
-MODEL = "claude-opus-5-5"
+# Which OpenAI model we talk to by default. You can also pick one per run with --model.
+MODEL = "gpt-5.5"
 
-# The maximum number of tokens (small word-pieces) Claude may write in one answer.
-# Because we stream the answer, a big number is fine - the request won't time out.
-MAX_TOKENS = 64000
-
-# Sometimes Claude's safety checks decline a question (a "refusal").
-# With this beta switched on, the API automatically retries the question
-# on a backup model that Anthropic picks for us.
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# The maximum number of tokens (small word-pieces) the model may write in one answer.
+# For reasoning models this also includes the hidden "thinking" tokens,
+# so keep it roomy or long answers get cut off.
+MAX_TOKENS = 16000
 
 # In interactive mode (-i) we stop after this many questions,
 # so the loop can never run forever by accident.
@@ -82,119 +78,148 @@ def save_history(history_file, history):
 
 
 # ---------------------------------------------------------------------------
-# Talking to Claude
+# Talking to the model
 # ---------------------------------------------------------------------------
 
-def build_output_config(effort, json_schema):
+def build_response_format(json_schema):
     """
-    output_config holds settings about HOW Claude should answer.
+    response_format tells the model what shape the answer must have.
 
-    - effort: how hard Claude thinks before answering (low ... max).
-    - format: only for --json. Forces the answer to be JSON matching the schema.
+    - No --json: we leave it out, and the model answers in normal text.
+    - With --json: the answer MUST be JSON that matches the schema.
+      "strict": True makes OpenAI enforce the schema exactly.
     """
-    output_config = {"effort": effort}
+    if json_schema is None:
+        return openai.omit
 
-    if json_schema is not None:
-        output_config["format"] = {"type": "json_schema", "schema": json_schema}
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "answer",
+            "schema": json_schema,
+            "strict": True,
+        },
+    }
 
-    return output_config
 
-
-def ask_claude(client, history, question, system_prompt, output_config):
+def build_messages(history, question, system_prompt):
     """
-    Send the question to Claude and print the answer as it arrives.
+    Build the full list of messages to send.
 
-    Returns Claude's reply (a list of content blocks) so we can save it in the
-    history. Returns None if something went wrong.
+    The API does not remember anything between calls, so every time we send:
+      1. the system prompt (if any) - instructions on HOW to answer
+      2. the WHOLE conversation so far
+      3. the new question
     """
-    # The API does not remember anything between calls.
-    # So every time we send the WHOLE conversation so far, plus the new question.
-    messages = history + [{"role": "user", "content": question}]
+    messages = []
 
-    # The system prompt is optional. If we don't have one, we tell the SDK
-    # to leave the "system" field out of the request completely.
+    # OpenAI calls the system prompt role "developer" on newer models
+    # (older code and docs use "system" - same idea).
     if system_prompt:
-        system = system_prompt
-    else:
-        system = anthropic.omit
+        messages.append({"role": "developer", "content": system_prompt})
+
+    # extend() adds every message from history to the end of our list.
+    messages.extend(history)
+
+    messages.append({"role": "user", "content": question})
+    return messages
+
+
+def ask_model(client, model, history, question, system_prompt, effort, response_format):
+    """
+    Send the question to the model and print the answer as it arrives.
+
+    Returns the full answer text so we can save it in the history.
+    Returns None if something went wrong.
+    """
+    messages = build_messages(history, question, system_prompt)
+
+    # We collect the pieces here so we have the full answer at the end.
+    answer_pieces = []
+    refusal_pieces = []
+    finish_reason = None
 
     try:
-        # messages.stream() opens a live connection. Claude's answer arrives in
-        # small pieces of text, and we print each piece the moment it comes in.
-        # We use client.beta because "fallbacks" is a beta feature.
-        with client.beta.messages.stream(
-            model=MODEL,
-            max_tokens=MAX_TOKENS,
-            system=system,
+        # stream=True opens a live connection. The answer arrives in small
+        # "chunks", and we print each piece of text the moment it comes in.
+        stream = client.chat.completions.create(
+            model=model,
             messages=messages,
-            output_config=output_config,
-            betas=[FALLBACK_BETA],
-            fallbacks="default",
-        ) as stream:
-            for piece_of_text in stream.text_stream:
+            max_completion_tokens=MAX_TOKENS,
+            reasoning_effort=effort,
+            response_format=response_format,
+            stream=True,
+        )
+
+        for chunk in stream:
+            # Some chunks carry no answer text (e.g. bookkeeping) - skip them.
+            if not chunk.choices:
+                continue
+
+            choice = chunk.choices[0]
+
+            # delta = "the new bit since the last chunk"
+            if choice.delta.content:
                 # end="" -> don't add a newline after each piece
                 # flush=True -> show it on screen right away
-                print(piece_of_text, end="", flush=True)
+                print(choice.delta.content, end="", flush=True)
+                answer_pieces.append(choice.delta.content)
 
-            # When the stream is done, get the complete message
-            # (it includes the stop reason and all content blocks).
-            final_message = stream.get_final_message()
+            # When the model declines to answer, the text comes in "refusal" instead.
+            if choice.delta.refusal:
+                refusal_pieces.append(choice.delta.refusal)
+
+            # The last chunk tells us WHY the model stopped writing.
+            if choice.finish_reason:
+                finish_reason = choice.finish_reason
 
     # Each kind of failure gets its own clear message instead of a long traceback.
-    except anthropic.AuthenticationError:
-        print("error: your ANTHROPIC_API_KEY was rejected - check the key", file=sys.stderr)
+    except openai.AuthenticationError:
+        print("error: your OPENAI_API_KEY was rejected - check the key", file=sys.stderr)
         return None
-    except anthropic.RateLimitError:
-        print("error: too many requests - wait a bit and try again", file=sys.stderr)
+    except openai.RateLimitError:
+        print("error: too many requests or no credits left - check your OpenAI billing", file=sys.stderr)
         return None
-    except anthropic.APIStatusError as error:
+    except openai.APIStatusError as error:
         print(f"error: the API returned {error.status_code}: {error.message}", file=sys.stderr)
         return None
-    except anthropic.APIConnectionError:
-        print("error: could not reach the Anthropic API - check your internet", file=sys.stderr)
-        return None
-    except TypeError:
-        # The SDK raises this before sending anything when it can't find any API key.
-        print("error: no API key found - set ANTHROPIC_API_KEY", file=sys.stderr)
+    except openai.APIConnectionError:
+        print("error: could not reach the OpenAI API - check your internet", file=sys.stderr)
         return None
 
     # Finish the answer with a newline.
     print()
 
-    # stop_reason tells us WHY Claude stopped writing.
-    #   "end_turn"   -> it finished normally
-    #   "max_tokens" -> it hit MAX_TOKENS and the answer is cut off
-    #   "refusal"    -> it declined (even after the fallback model tried)
-    if final_message.stop_reason == "refusal":
-        category = None
-        if final_message.stop_details:
-            category = final_message.stop_details.category
-        print(f"[refused: {category or 'no category'}]", file=sys.stderr)
+    # finish_reason tells us WHY the model stopped writing.
+    #   "stop"           -> it finished normally
+    #   "length"         -> it hit MAX_TOKENS and the answer is cut off
+    #   "content_filter" -> OpenAI's safety filter stopped it
+    if refusal_pieces:
+        print("[refused: " + "".join(refusal_pieces) + "]", file=sys.stderr)
         return None
 
-    if final_message.stop_reason == "max_tokens":
+    if finish_reason == "content_filter":
+        print("[stopped by the content filter]", file=sys.stderr)
+        return None
+
+    if finish_reason == "length":
         print("[the answer was cut off because it hit MAX_TOKENS]", file=sys.stderr)
 
-    # Claude's reply is a list of "content blocks" (text, thinking, ...).
-    # They are Python objects, so we turn each one into a plain dict
-    # that can be saved as JSON and sent back next time.
-    reply = []
-    for block in final_message.content:
-        reply.append(block.model_dump(mode="json", exclude_none=True))
-    return reply
+    # Glue all the pieces into one string.
+    return "".join(answer_pieces)
 
 
-def remember_turn(history, question, reply):
-    """Add the question and Claude's reply to the conversation history."""
+def remember_turn(history, question, answer):
+    """Add the question and the model's answer to the conversation history."""
     history.append({"role": "user", "content": question})
-    history.append({"role": "assistant", "content": reply})
+    history.append({"role": "assistant", "content": answer})
 
 
 # ---------------------------------------------------------------------------
 # Interactive mode (-i)
 # ---------------------------------------------------------------------------
 
-def run_interactive(client, history, system_prompt, output_config, history_file):
+def run_interactive(client, model, history, system_prompt, effort, response_format, history_file):
     """Keep asking questions in one conversation until the user stops."""
     print("Interactive mode - press Enter on an empty line (or Ctrl-D) to quit.", file=sys.stderr)
 
@@ -210,9 +235,9 @@ def run_interactive(client, history, system_prompt, output_config, history_file)
         if not question:
             return
 
-        reply = ask_claude(client, history, question, system_prompt, output_config)
-        if reply is not None:
-            remember_turn(history, question, reply)
+        answer = ask_model(client, model, history, question, system_prompt, effort, response_format)
+        if answer is not None:
+            remember_turn(history, question, answer)
             save_history(history_file, history)
 
     print(f"Reached the limit of {MAX_QUESTIONS_PER_SESSION} questions - bye!", file=sys.stderr)
@@ -224,7 +249,7 @@ def run_interactive(client, history, system_prompt, output_config, history_file)
 
 def parse_args(argv=None):
     """Describe the command-line flags and read them."""
-    parser = argparse.ArgumentParser(prog="ask", description="Ask Claude a question.")
+    parser = argparse.ArgumentParser(prog="ask", description="Ask an OpenAI model a question.")
 
     # nargs="*" lets you type the question without quotes: ask what is rust
     parser.add_argument("question", nargs="*", help="your question (or pipe it in on stdin)")
@@ -235,11 +260,12 @@ def parse_args(argv=None):
     parser.add_argument("-i", "--interactive", action="store_true", help="keep asking follow-up questions")
     parser.add_argument("--json", action="store_true", help="answer as JSON")
     parser.add_argument("--schema", type=Path, help="your own JSON Schema file for --json")
+    parser.add_argument("--model", default=MODEL, help=f"which OpenAI model to use (default: {MODEL})")
     parser.add_argument(
         "--effort",
-        choices=["low", "medium", "high", "xhigh", "max"],
+        choices=["low", "medium", "high"],
         default="medium",
-        help="how hard Claude thinks (default: medium)",
+        help="how hard the model thinks before answering (default: medium)",
     )
 
     args = parser.parse_args(argv)
@@ -273,10 +299,15 @@ def main(argv=None):
         else:
             json_schema = DEFAULT_JSON_SCHEMA
 
-    output_config = build_output_config(args.effort, json_schema)
+    response_format = build_response_format(json_schema)
 
-    # 3. Create the client. It reads ANTHROPIC_API_KEY from the environment by itself.
-    client = anthropic.Anthropic()
+    # 3. Create the client. It reads OPENAI_API_KEY from the environment by itself,
+    #    and complains straight away if the key isn't set.
+    try:
+        client = openai.OpenAI()
+    except openai.OpenAIError:
+        print("error: no API key found - set OPENAI_API_KEY", file=sys.stderr)
+        return 1
 
     # 4. Load earlier messages (empty list if this is a new conversation).
     history = load_history(args.history)
@@ -288,10 +319,10 @@ def main(argv=None):
 
     # 6. Ask it.
     if question:
-        reply = ask_claude(client, history, question, system_prompt, output_config)
-        if reply is None:
+        answer = ask_model(client, args.model, history, question, system_prompt, args.effort, response_format)
+        if answer is None:
             return 1  # non-zero exit code = something failed
-        remember_turn(history, question, reply)
+        remember_turn(history, question, answer)
         save_history(args.history, history)
     elif not args.interactive:
         print("error: give a question, pipe one in, or use -i", file=sys.stderr)
@@ -299,7 +330,7 @@ def main(argv=None):
 
     # 7. With -i, keep the conversation going.
     if args.interactive:
-        run_interactive(client, history, system_prompt, output_config, args.history)
+        run_interactive(client, args.model, history, system_prompt, args.effort, response_format, args.history)
 
     return 0
 

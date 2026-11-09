@@ -1,13 +1,13 @@
 # ask-cli
 
-Ask Claude (`claude-opus-5-5`) a question from the terminal and stream the answer.
+Ask an OpenAI model (default `gpt-5.5`) a question from the terminal and stream the answer.
 
 ## Setup
 
 ```bash
 cd llm-cli-qa
 uv sync
-export ANTHROPIC_API_KEY=...   # or keep it in the Keychain and export from there
+export OPENAI_API_KEY='sk-...'   # or keep it in the Keychain and export from there
 ```
 
 ## Usage
@@ -31,13 +31,12 @@ uv run ask -i
 uv run ask --json "Pros and cons of SQLite?"
 uv run ask --json --schema schema.json "List three Python web frameworks"
 
-# Thinking depth
-uv run ask --effort high "Prove there are infinitely many primes"
+# Pick a model or how hard it thinks
+uv run ask --model gpt-5.5 --effort high "Prove there are infinitely many primes"
 ```
 
-Refused requests are re-run on Anthropic's recommended fallback model
-(`fallbacks: "default"`). If the fallback also refuses, the CLI prints
-`[refused: ...]` and exits non-zero.
+If the model refuses or OpenAI's content filter stops it, the CLI prints a
+`[refused: ...]` / `[stopped by the content filter]` note and exits non-zero.
 
 ## Tests
 

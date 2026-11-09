@@ -1,10 +1,10 @@
 [project]
 name = "ask-cli"
 version = "0.1.0"
-description = "Ask Claude a question from the terminal and stream the answer."
+description = "Ask an OpenAI model a question from the terminal and stream the answer."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = ["anthropic>=1.0"]
+dependencies = ["openai>=1.0"]
 
 [project.scripts]
 ask = "ask_cli.cli:main"
