@@ -1,0 +1,45 @@
+# ask-cli
+
+Ask an OpenAI model (default `gpt-5.5`) a question from the terminal and stream the answer.
+
+## Setup
+
+```bash
+cd llm-cli-qa
+uv sync
+export OPENAI_API_KEY='sk-...'   # or keep it in the Keychain and export from there
+```
+
+## Usage
+
+```bash
+uv run ask "What is a vector database?"
+echo "Explain TCP slow start" | uv run ask
+
+# System prompt
+uv run ask -s "Answer in one sentence." "Why is the sky blue?"
+uv run ask --system-file prompts/tutor.txt "What is recursion?"
+
+# Conversation history: saved to the file after each answer, reloaded next time
+uv run ask --history chats/rust.json "What is ownership in Rust?"
+uv run ask --history chats/rust.json "Show me an example"
+
+# Interactive follow-ups in one conversation (combine with --history to persist it)
+uv run ask -i
+
+# Structured JSON output (default schema: {"answer": str, "key_points": [str]})
+uv run ask --json "Pros and cons of SQLite?"
+uv run ask --json --schema schema.json "List three Python web frameworks"
+
+# Pick a model or how hard it thinks
+uv run ask --model gpt-5.5 --effort high "Prove there are infinitely many primes"
+```
+
+If the model refuses or OpenAI's content filter stops it, the CLI prints a
+`[refused: ...]` / `[stopped by the content filter]` note and exits non-zero.
+
+## Tests
+
+```bash
+uv run pytest
+```
