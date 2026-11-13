@@ -130,8 +130,8 @@ def build_messages(history, question, system_prompt):
     if system_prompt:
         messages.append({"role": "developer", "content": system_prompt})
 
-    for message in history:
-        messages.append(message)
+    # extend() adds every message from history to the end of our list.
+    messages.extend(history)
 
     messages.append({"role": "user", "content": question})
     return messages
