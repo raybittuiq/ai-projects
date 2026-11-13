@@ -40,11 +40,20 @@ def make_fake_client(chunks):
     return client, requests
 
 
-def ask(client, history=None, question="hello?", system_prompt=None):
+def ask(client, history=None, question="hello?", system_prompt=None, temperature=None):
     """Small helper so each test doesn't repeat every argument."""
     if history is None:
         history = []
-    return cli.ask_model(client, "test-model", history, question, system_prompt, "low", cli.openai.omit)
+    return cli.ask_model(
+        client,
+        "test-model",
+        history,
+        question,
+        system_prompt,
+        "low",
+        temperature,
+        cli.openai.omit,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -141,8 +150,39 @@ def test_json_flag_adds_the_schema():
     [
         ["-s", "x", "--system-file", "f", "q"],  # two system prompts at once
         ["--schema", "s.json", "q"],  # --schema without --json
+        ["--temperature", "-0.1", "q"],  # below the allowed range
+        ["--temperature", "2.5", "q"],  # above the allowed range
     ],
 )
 def test_bad_flag_combinations_are_rejected(argv):
     with pytest.raises(SystemExit):
         cli.parse_args(argv)
+
+
+def test_temperature_is_left_out_when_not_given():
+    client, requests = make_fake_client([make_chunk("ok", finish_reason="stop")])
+
+    ask(client)
+
+    # No --temperature -> we send "omit", so the field isn't in the request at all.
+    assert requests[0]["temperature"] is cli.openai.omit
+
+
+def test_temperature_is_sent_when_given():
+    client, requests = make_fake_client([make_chunk("ok", finish_reason="stop")])
+
+    ask(client, temperature=0.7)
+
+    assert requests[0]["temperature"] == 0.7
+
+
+def test_flag_defaults():
+    args = cli.parse_args(["q"])
+
+    # No --effort -> DEFAULT_EFFORT ("medium") is used.
+    assert args.effort == cli.DEFAULT_EFFORT == "medium"
+    # No --temperature -> None, meaning "don't send it".
+    assert args.temperature is None
+
+    # --temperature text is turned into a number.
+    assert cli.parse_args(["--temperature", "0.3", "q"]).temperature == 0.3

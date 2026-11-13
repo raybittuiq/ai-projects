@@ -31,8 +31,11 @@ uv run ask -i
 uv run ask --json "Pros and cons of SQLite?"
 uv run ask --json --schema schema.json "List three Python web frameworks"
 
-# Pick a model or how hard it thinks
+# Pick a model or how hard it thinks (--effort defaults to medium)
 uv run ask --model gpt-5.5 --effort high "Prove there are infinitely many primes"
+
+# Randomness, 0 to 2 (only sent when given; reasoning models may reject it)
+uv run ask --temperature 1.2 "Give me a name for a coffee shop"
 ```
 
 If the model refuses or OpenAI's content filter stops it, the CLI prints a

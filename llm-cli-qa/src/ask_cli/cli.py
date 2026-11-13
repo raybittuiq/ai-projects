@@ -29,6 +29,18 @@ MODEL = "gpt-5.5"
 # so keep it roomy or long answers get cut off.
 MAX_TOKENS = 16000
 
+# How hard the model thinks before answering ("reasoning effort").
+# This is the value we send when you DON'T pass --effort.
+#   "low"    -> fastest and cheapest, fine for simple questions
+#   "medium" -> a balance of speed and quality (our default)
+#   "high"   -> slowest and most expensive, for hard problems
+DEFAULT_EFFORT = "medium"
+
+# Temperature controls randomness: 0 = focused and repeatable, 2 = very random.
+# The API allows values from 0 to 2.
+MIN_TEMPERATURE = 0.0
+MAX_TEMPERATURE = 2.0
+
 # In interactive mode (-i) we stop after this many questions,
 # so the loop can never run forever by accident.
 MAX_QUESTIONS_PER_SESSION = 100
@@ -118,14 +130,14 @@ def build_messages(history, question, system_prompt):
     if system_prompt:
         messages.append({"role": "developer", "content": system_prompt})
 
-    # extend() adds every message from history to the end of our list.
-    messages.extend(history)
+    for message in history:
+        messages.append(message)
 
     messages.append({"role": "user", "content": question})
     return messages
 
 
-def ask_model(client, model, history, question, system_prompt, effort, response_format):
+def ask_model(client, model, history, question, system_prompt, effort, temperature, response_format):
     """
     Send the question to the model and print the answer as it arrives.
 
@@ -133,6 +145,15 @@ def ask_model(client, model, history, question, system_prompt, effort, response_
     Returns None if something went wrong.
     """
     messages = build_messages(history, question, system_prompt)
+
+    # Temperature is optional. If you didn't pass --temperature (it's None),
+    # we leave it out of the request so the model uses its own default.
+    # Heads-up: reasoning models (like the gpt-5 family) may reject a custom
+    # temperature with a 400 error - the error message will say so.
+    if temperature is None:
+        temperature_setting = openai.omit
+    else:
+        temperature_setting = temperature
 
     # We collect the pieces here so we have the full answer at the end.
     answer_pieces = []
@@ -147,6 +168,7 @@ def ask_model(client, model, history, question, system_prompt, effort, response_
             messages=messages,
             max_completion_tokens=MAX_TOKENS,
             reasoning_effort=effort,
+            temperature=temperature_setting,
             response_format=response_format,
             stream=True,
         )
@@ -219,7 +241,7 @@ def remember_turn(history, question, answer):
 # Interactive mode (-i)
 # ---------------------------------------------------------------------------
 
-def run_interactive(client, model, history, system_prompt, effort, response_format, history_file):
+def run_interactive(client, model, history, system_prompt, effort, temperature, response_format, history_file):
     """Keep asking questions in one conversation until the user stops."""
     print("Interactive mode - press Enter on an empty line (or Ctrl-D) to quit.", file=sys.stderr)
 
@@ -235,7 +257,7 @@ def run_interactive(client, model, history, system_prompt, effort, response_form
         if not question:
             return
 
-        answer = ask_model(client, model, history, question, system_prompt, effort, response_format)
+        answer = ask_model(client, model, history, question, system_prompt, effort, temperature, response_format)
         if answer is not None:
             remember_turn(history, question, answer)
             save_history(history_file, history)
@@ -264,8 +286,16 @@ def parse_args(argv=None):
     parser.add_argument(
         "--effort",
         choices=["low", "medium", "high"],
-        default="medium",
-        help="how hard the model thinks before answering (default: medium)",
+        default=DEFAULT_EFFORT,
+        help=f"how hard the model thinks before answering (default: {DEFAULT_EFFORT})",
+    )
+    # type=float turns the text "0.7" into the number 0.7.
+    # default=None means "not given" - then we don't send temperature at all.
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help=f"randomness from {MIN_TEMPERATURE} to {MAX_TEMPERATURE} (default: not sent, the model decides)",
     )
 
     args = parser.parse_args(argv)
@@ -275,6 +305,8 @@ def parse_args(argv=None):
         parser.error("use either --system or --system-file, not both")
     if args.schema and not args.json:
         parser.error("--schema only works together with --json")
+    if args.temperature is not None and (args.temperature < MIN_TEMPERATURE or args.temperature > MAX_TEMPERATURE):
+        parser.error(f"--temperature must be between {MIN_TEMPERATURE} and {MAX_TEMPERATURE}")
 
     return args
 
@@ -319,7 +351,16 @@ def main(argv=None):
 
     # 6. Ask it.
     if question:
-        answer = ask_model(client, args.model, history, question, system_prompt, args.effort, response_format)
+        answer = ask_model(
+            client,
+            args.model,
+            history,
+            question,
+            system_prompt,
+            args.effort,
+            args.temperature,
+            response_format,
+        )
         if answer is None:
             return 1  # non-zero exit code = something failed
         remember_turn(history, question, answer)
@@ -330,7 +371,16 @@ def main(argv=None):
 
     # 7. With -i, keep the conversation going.
     if args.interactive:
-        run_interactive(client, args.model, history, system_prompt, args.effort, response_format, args.history)
+        run_interactive(
+            client,
+            args.model,
+            history,
+            system_prompt,
+            args.effort,
+            args.temperature,
+            response_format,
+            args.history,
+        )
 
     return 0
 
