@@ -186,3 +186,22 @@ def test_flag_defaults():
 
     # --temperature text is turned into a number.
     assert cli.parse_args(["--temperature", "0.3", "q"]).temperature == 0.3
+
+
+def test_temperature_switches_effort_to_none():
+    # --temperature without --effort -> effort becomes "none" automatically.
+    args = cli.parse_args(["--temperature", "0.3", "q"])
+    assert args.effort == "none"
+
+    # Asking for "none" yourself is fine too.
+    args = cli.parse_args(["--temperature", "0.3", "--effort", "none", "q"])
+    assert args.effort == "none"
+
+    # An explicit --effort without --temperature is kept as-is.
+    assert cli.parse_args(["--effort", "high", "q"]).effort == "high"
+
+
+def test_temperature_with_thinking_effort_is_rejected():
+    # The model can't use a custom temperature while it thinks.
+    with pytest.raises(SystemExit):
+        cli.parse_args(["--temperature", "0.3", "--effort", "high", "q"])

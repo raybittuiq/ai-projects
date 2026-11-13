@@ -22,7 +22,9 @@ import openai
 # ---------------------------------------------------------------------------
 
 # Which OpenAI model we talk to by default. You can also pick one per run with --model.
-MODEL = "gpt-5.5"
+# gpt-6-luna is cheap (about $0.10 per million input tokens) and supports both
+# reasoning effort and - when effort is "none" - temperature.
+MODEL = "gpt-6-luna"
 
 # The maximum number of tokens (small word-pieces) the model may write in one answer.
 # For reasoning models this also includes the hidden "thinking" tokens,
@@ -31,13 +33,17 @@ MAX_TOKENS = 16000
 
 # How hard the model thinks before answering ("reasoning effort").
 # This is the value we send when you DON'T pass --effort.
-#   "low"    -> fastest and cheapest, fine for simple questions
+#   "none"   -> no thinking at all, answers straight away (needed for --temperature)
+#   "low"    -> fastest thinking, fine for simple questions
 #   "medium" -> a balance of speed and quality (our default)
 #   "high"   -> slowest and most expensive, for hard problems
 DEFAULT_EFFORT = "medium"
 
 # Temperature controls randomness: 0 = focused and repeatable, 2 = very random.
 # The API allows values from 0 to 2.
+# Reasoning models only accept a custom temperature when effort is "none"
+# (while thinking, temperature is fixed at 1). So when you pass --temperature
+# without --effort, we switch effort to "none" for you.
 MIN_TEMPERATURE = 0.0
 MAX_TEMPERATURE = 2.0
 
@@ -285,9 +291,11 @@ def parse_args(argv=None):
     parser.add_argument("--model", default=MODEL, help=f"which OpenAI model to use (default: {MODEL})")
     parser.add_argument(
         "--effort",
-        choices=["low", "medium", "high"],
-        default=DEFAULT_EFFORT,
-        help=f"how hard the model thinks before answering (default: {DEFAULT_EFFORT})",
+        choices=["none", "low", "medium", "high"],
+        # default=None lets us tell "you didn't pass --effort" apart from
+        # "you passed --effort medium". We fill in the real default below.
+        default=None,
+        help=f"how hard the model thinks before answering (default: {DEFAULT_EFFORT}, or none with --temperature)",
     )
     # type=float turns the text "0.7" into the number 0.7.
     # default=None means "not given" - then we don't send temperature at all.
@@ -307,6 +315,16 @@ def parse_args(argv=None):
         parser.error("--schema only works together with --json")
     if args.temperature is not None and (args.temperature < MIN_TEMPERATURE or args.temperature > MAX_TEMPERATURE):
         parser.error(f"--temperature must be between {MIN_TEMPERATURE} and {MAX_TEMPERATURE}")
+
+    # Work out the effort to use.
+    if args.effort is None:
+        if args.temperature is not None:
+            # Temperature only works when the model isn't thinking.
+            args.effort = "none"
+        else:
+            args.effort = DEFAULT_EFFORT
+    elif args.temperature is not None and args.effort != "none":
+        parser.error("--temperature only works with --effort none (the model's temperature is fixed while it thinks)")
 
     return args
 
