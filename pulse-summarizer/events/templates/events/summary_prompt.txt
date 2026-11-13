@@ -1,0 +1,13 @@
+{% comment %}
+  The prompt we send to the LLM, built from real events.
+
+  This is a normal Django template: {{ ... }} prints a value, {% for %} loops.
+  `autoescape off` stops Django turning characters like & and < into HTML codes
+  (&amp; &lt;) - this text goes to an LLM, not a web page.
+{% endcomment %}{% autoescape off %}Time window: {{ period_start|date:"Y-m-d H:i" }} to {{ period_end|date:"H:i" }}
+Total events in this window: {{ event_count }}{% if events_left_out %}
+Only the {{ events|length }} most recent events are listed below ({{ events_left_out }} older ones were left out).{% endif %}
+
+Events (oldest first):
+{% for event in events %}- {{ event.created_at|date:"H:i" }} [{{ event.level }}] {{ event.source }}: {{ event.message }}
+{% endfor %}{% endautoescape %}

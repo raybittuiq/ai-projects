@@ -79,6 +79,56 @@ something like:
 | `GET /api/summaries/` | The most recent summaries (capped list) |
 | `/admin/` | Browse events and summaries in Django's admin |
 
+## How to run it
+
+You need Docker Desktop running (for Postgres and Redis) and an OpenAI key.
+
+```bash
+cd pulse-summarizer
+uv sync                                   # install Django, Celery, OpenAI SDK...
+docker compose up -d                      # start Postgres + Redis in the background
+export OPENAI_API_KEY='sk-...'
+
+uv run python manage.py migrate           # create the tables in Postgres
+uv run python manage.py seed_events       # 50 fake events in the last hour
+uv run python manage.py summarize_now     # summarize them right now and print it
+```
+
+See it through the API and the admin:
+
+```bash
+uv run python manage.py createsuperuser   # once, to log in to /admin/
+uv run python manage.py runserver         # http://localhost:8000/api/summaries/latest/
+```
+
+Run the real hourly job (in a second terminal, with OPENAI_API_KEY set there too):
+
+```bash
+# -B also starts Celery Beat inside the worker - fine for local development.
+uv run celery -A config worker -B --loglevel=info
+```
+
+Beat fires `summarize_last_hour` at the top of every hour (10:00, 11:00, ...).
+
+Tests (no Docker or API key needed - they use SQLite and a fake LLM):
+
+```bash
+uv run pytest
+```
+
+## Where things are
+
+| File | What's in it |
+|---|---|
+| `events/models.py` | The `Event` and `Summary` tables |
+| `events/templates/events/summary_prompt.txt` | The prompt template, filled with real events |
+| `events/llm.py` | The OpenAI call - the only file to change to switch to Claude |
+| `events/summarizer.py` | Pick events → build prompt → call LLM → save summary |
+| `events/tasks.py` | The Celery task, with retries for temporary API errors |
+| `config/settings.py` | Database, Redis, and the hourly schedule (`CELERY_BEAT_SCHEDULE`) |
+| `events/views.py` | The two API endpoints |
+| `events/management/commands/` | `seed_events` and `summarize_now` |
+
 ## What you'll learn
 
 - **Putting an LLM call inside a real codebase** - database in, LLM in the middle,
