@@ -1,6 +1,6 @@
 # ask-cli
 
-Ask an OpenAI model (default `gpt-5.5`) a question from the terminal and stream the answer.
+Ask an OpenAI model (default `gpt-6-luna`) a question from the terminal and stream the answer.
 
 ## Setup
 
@@ -31,8 +31,12 @@ uv run ask -i
 uv run ask --json "Pros and cons of SQLite?"
 uv run ask --json --schema schema.json "List three Python web frameworks"
 
-# Pick a model or how hard it thinks
+# Pick a model or how hard it thinks (--effort: none|low|medium|high, default medium)
 uv run ask --model gpt-5.5 --effort high "Prove there are infinitely many primes"
+
+# Randomness, 0 to 2 (only sent when given; switches --effort to none,
+# because the model can only use a custom temperature when it is not thinking)
+uv run ask --temperature 1.2 "Give me a name for a coffee shop"
 ```
 
 If the model refuses or OpenAI's content filter stops it, the CLI prints a
