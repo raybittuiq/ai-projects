@@ -43,6 +43,10 @@ class Summary(models.Model):
     text = models.TextField()
     # Which LLM wrote it, so we can compare models later.
     model = models.CharField(max_length=100)
+    # How many tokens the LLM call used - this is what you're billed for.
+    # default=0 fills in summaries that were saved before these fields existed.
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
     # When the summary was generated. auto_now_add fills it in automatically.
     created_at = models.DateTimeField(auto_now_add=True)
 

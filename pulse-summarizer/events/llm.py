@@ -5,6 +5,8 @@ Everything provider-specific lives in this one file. To switch from OpenAI
 to Claude later, only this file needs to change.
 """
 
+from dataclasses import dataclass
+
 import openai
 
 # ---------------------------------------------------------------------------
@@ -41,9 +43,26 @@ class SummaryRefused(Exception):
     """The model declined to write the summary."""
 
 
+@dataclass
+class LLMResult:
+    """
+    What we get back from one LLM call.
+
+    @dataclass writes the boring __init__ for us, so we can do
+    LLMResult(text="...", input_tokens=812, output_tokens=240).
+    """
+
+    # The summary the model wrote.
+    text: str
+    # Tokens we SENT: instructions + events. You pay for these.
+    input_tokens: int
+    # Tokens the model WROTE: the summary plus any hidden thinking. You pay for these too (more per token).
+    output_tokens: int
+
+
 def write_summary(prompt, client=None):
     """
-    Send the prompt to the LLM and return the summary text.
+    Send the prompt to the LLM and return an LLMResult (text + token counts).
 
     `client` is only passed in by the tests (a fake one). Normally we create
     a real OpenAI client, which reads OPENAI_API_KEY from the environment.
@@ -72,4 +91,10 @@ def write_summary(prompt, client=None):
     if message.refusal:
         raise SummaryRefused(message.refusal)
 
-    return message.content.strip()
+    # response.usage tells us how many tokens this call used.
+    # OpenAI calls them "prompt" (in) and "completion" (out) tokens.
+    return LLMResult(
+        text=message.content.strip(),
+        input_tokens=response.usage.prompt_tokens,
+        output_tokens=response.usage.completion_tokens,
+    )

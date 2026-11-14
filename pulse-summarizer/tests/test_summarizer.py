@@ -47,7 +47,7 @@ def fake_llm(monkeypatch):
 
     def fake_write_summary(prompt):
         prompts.append(prompt)
-        return "Fake summary."
+        return llm.LLMResult(text="Fake summary.", input_tokens=812, output_tokens=240)
 
     monkeypatch.setattr(llm, "write_summary", fake_write_summary)
     return prompts
@@ -114,6 +114,8 @@ def test_summary_is_saved(fake_llm):
     assert summary.text == "Fake summary."
     assert summary.event_count == 2
     assert summary.model == llm.MODEL
+    assert summary.input_tokens == 812
+    assert summary.output_tokens == 240
 
     # Events go into the prompt oldest first; the one outside the window doesn't.
     prompt = fake_llm[0]
@@ -171,7 +173,8 @@ def make_fake_openai_client(content=None, refusal=None):
     def fake_create(**request):
         requests.append(request)
         message = SimpleNamespace(content=content, refusal=refusal)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        usage = SimpleNamespace(prompt_tokens=500, completion_tokens=120)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=usage)
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
     return client, requests
@@ -180,9 +183,12 @@ def make_fake_openai_client(content=None, refusal=None):
 def test_write_summary_sends_instructions_and_prompt():
     client, requests = make_fake_openai_client(content="  All quiet.  ")
 
-    text = llm.write_summary("the events", client=client)
+    result = llm.write_summary("the events", client=client)
 
-    assert text == "All quiet."  # extra spaces removed
+    assert result.text == "All quiet."  # extra spaces removed
+    # Token counts are copied from response.usage.
+    assert result.input_tokens == 500
+    assert result.output_tokens == 120
     sent = requests[0]
     assert sent["model"] == llm.MODEL
     assert sent["messages"] == [
@@ -210,6 +216,8 @@ def make_summary(hour, text="A summary"):
         event_count=3,
         text=text,
         model="test-model",
+        input_tokens=812,
+        output_tokens=240,
     )
 
 
@@ -227,7 +235,10 @@ def test_latest_summary_returns_the_newest(client):
     response = client.get("/api/summaries/latest/")
 
     assert response.status_code == 200
-    assert response.json()["text"] == "newer"
+    data = response.json()
+    assert data["text"] == "newer"
+    assert data["input_tokens"] == 812
+    assert data["output_tokens"] == 240
 
 
 def test_summary_list_is_newest_first(client):
@@ -261,10 +272,12 @@ def test_seed_events_rejects_too_many():
         call_command("seed_events", "--limit", "5000")
 
 
-def test_summarize_now_uses_recent_events(fake_llm):
+def test_summarize_now_uses_recent_events(fake_llm, capsys):
     Event.objects.create(source="auth", level="info", message="just now", created_at=timezone.now())
 
     call_command("summarize_now", "--minutes", "10")
 
     assert Summary.objects.count() == 1
     assert "just now" in fake_llm[0]
+    # The token counts are printed under the summary.
+    assert "Tokens in: 812  |  Tokens out: 240" in capsys.readouterr().out

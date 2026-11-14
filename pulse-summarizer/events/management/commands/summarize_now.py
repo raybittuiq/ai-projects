@@ -39,3 +39,5 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"Summary of {summary.event_count} events ({summary.model}):"))
         self.stdout.write("")
         self.stdout.write(summary.text)
+        self.stdout.write("")
+        self.stdout.write(f"Tokens in: {summary.input_tokens}  |  Tokens out: {summary.output_tokens}")

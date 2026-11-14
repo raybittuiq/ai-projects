@@ -77,15 +77,23 @@ def summarize_events(period_start, period_end):
 
     # 5. Build the prompt and ask the LLM.
     prompt = build_prompt(events, event_count, period_start, period_end)
-    text = llm.write_summary(prompt)
+    result = llm.write_summary(prompt)
 
-    # 6. Save the summary.
+    # 6. Save the summary, with the token counts.
     summary = Summary.objects.create(
         period_start=period_start,
         period_end=period_end,
         event_count=event_count,
-        text=text,
+        text=result.text,
         model=llm.MODEL,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
     )
-    logger.info("Saved summary %s (%s events)", summary.id, event_count)
+    logger.info(
+        "Saved summary %s (%s events, %s tokens in, %s tokens out)",
+        summary.id,
+        event_count,
+        result.input_tokens,
+        result.output_tokens,
+    )
     return summary

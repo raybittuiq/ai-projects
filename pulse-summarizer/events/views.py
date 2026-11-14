@@ -19,6 +19,8 @@ def summary_to_dict(summary):
         "event_count": summary.event_count,
         "text": summary.text,
         "model": summary.model,
+        "input_tokens": summary.input_tokens,
+        "output_tokens": summary.output_tokens,
         "created_at": summary.created_at.isoformat(),
     }
 
