@@ -38,6 +38,29 @@ Write a short summary of the events you are given:
 - If nothing notable happened, say so in one sentence.
 - Plain text, at most 5 short paragraphs. Do not invent events that are not listed."""
 
+# Used by `summarize_now --all` (see summarizer.summarize_all_events).
+# Step "map": each chunk of events gets these instructions. We ask for short
+# notes, not a polished summary - another call combines the notes afterwards.
+CHUNK_INSTRUCTIONS = """You read one part of a larger list of system events and take notes for an on-call engineer.
+
+The events are grouped: "x37" means the same event happened 37 times.
+From this part only, write short bullet-point notes about what matters:
+- Every error and warning group, with its count and time range.
+- Unusual volume in info events (e.g. thousands of logins).
+- Events that might be connected (for example, a deploy followed by errors).
+Skip routine events that need no attention. Do not invent events that are not listed.
+At most 10 bullet points."""
+
+# Step "reduce": all the chunk notes go into one final call with these instructions.
+COMBINE_INSTRUCTIONS = """You combine notes about system events into one summary for an on-call engineer.
+
+The notes were written separately for different parts of the same event list.
+Merge them into one short summary:
+- Start with the most important problems (errors first, then warnings).
+- Merge duplicates that appear in more than one part, and add up their counts.
+- Point out events that might be connected.
+- Plain text, at most 5 short paragraphs. Only use facts from the notes."""
+
 
 class SummaryRefused(Exception):
     """The model declined to write the summary."""
@@ -61,8 +84,15 @@ class LLMResult:
 
 
 def write_summary(prompt, client=None):
+    """Write the hourly summary: the standard INSTRUCTIONS + the events prompt."""
+    return call_llm(INSTRUCTIONS, prompt, client=client)
+
+
+def call_llm(instructions, prompt, client=None):
     """
-    Send the prompt to the LLM and return an LLMResult (text + token counts).
+    Send instructions + prompt to the LLM and return an LLMResult (text + token counts).
+
+    Every LLM call in the project goes through here - only the instructions change.
 
     `client` is only passed in by the tests (a fake one). Normally we create
     a real OpenAI client, which reads OPENAI_API_KEY from the environment.
@@ -77,7 +107,7 @@ def write_summary(prompt, client=None):
     response = client.chat.completions.create(
         model=MODEL,
         messages=[
-            {"role": "developer", "content": INSTRUCTIONS},
+            {"role": "developer", "content": instructions},
             {"role": "user", "content": prompt},
         ],
         max_completion_tokens=MAX_TOKENS,

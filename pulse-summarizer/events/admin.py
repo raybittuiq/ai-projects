@@ -16,4 +16,4 @@ class EventAdmin(admin.ModelAdmin):
 
 @admin.register(Summary)
 class SummaryAdmin(admin.ModelAdmin):
-    list_display = ("period_start", "period_end", "event_count", "model", "input_tokens", "output_tokens", "created_at")
+    list_display = ("period_start", "period_end", "event_count", "model", "input_tokens", "output_tokens", "chunk_count", "created_at")

@@ -116,6 +116,28 @@ Tests (no Docker or API key needed - they use SQLite and a fake LLM):
 uv run pytest
 ```
 
+## Summarizing everything: `summarize_now --all`
+
+Too many events for one prompt? `--all` does what production systems do:
+
+```
+all events  ->  1. group identical events + rank (errors, warnings, info)   no LLM, one SQL query
+            ->  2. drop one-off info events (counted, not sent)             no LLM
+            ->  3. split the grouped lines into chunks of CHUNK_SIZE        no LLM
+            ->  4. "map": one LLM call per chunk -> short notes
+            ->  5. "reduce": one LLM call combines the notes -> the summary
+```
+
+If everything fits in one chunk, steps 4 + 5 are a single normal summary call.
+At most `MAX_CHUNKS` chunks are sent per run (cost cap); the most important groups
+are always in the first chunks. Settings are at the top of `events/chunking.py`.
+
+```bash
+uv run python manage.py summarize_now --all --dry-run                 # see the plan, no LLM calls
+uv run python manage.py summarize_now --all --dry-run --chunk-size 5  # see it split into chunks
+uv run python manage.py summarize_now --all                           # do it
+```
+
 ## Where things are
 
 | File | What's in it |
