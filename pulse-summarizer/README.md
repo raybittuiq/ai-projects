@@ -138,6 +138,11 @@ uv run python manage.py summarize_now --all --dry-run --chunk-size 5  # see it s
 uv run python manage.py summarize_now --all                           # do it
 ```
 
+## Architecture
+
+Diagrams of how every part interacts, when data goes to the model, and where each
+prompt template is used: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Where things are
 
 | File | What's in it |
