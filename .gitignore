@@ -22,6 +22,9 @@ node_modules/
 # Notebooks
 .ipynb_checkpoints/
 
+# Saved LLM conversations (ask --history chats/....json) - personal, never commit
+chats/
+
 # OS / editor
 .DS_Store
 .idea/
