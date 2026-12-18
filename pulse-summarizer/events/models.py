@@ -47,6 +47,9 @@ class Summary(models.Model):
     # default=0 fills in summaries that were saved before these fields existed.
     input_tokens = models.PositiveIntegerField(default=0)
     output_tokens = models.PositiveIntegerField(default=0)
+    # How many chunks the events were split into (1 = everything fit in one prompt).
+    # `summarize_now --all` can use several; the hourly job always uses 1.
+    chunk_count = models.PositiveIntegerField(default=1)
     # When the summary was generated. auto_now_add fills it in automatically.
     created_at = models.DateTimeField(auto_now_add=True)
 

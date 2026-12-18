@@ -1,0 +1,10 @@
+{% comment %}
+  Prompt for the final "reduce" step of `summarize_now --all`:
+  the notes written for each chunk, to be merged into one summary.
+{% endcomment %}{% autoescape off %}Events from {{ period_start|date:"Y-m-d H:i" }} to {{ period_end|date:"Y-m-d H:i" }}
+Total events: {{ event_count }}{% if routine_event_count %} ({{ routine_event_count }} one-off routine info events were not looked at){% endif %}{% if chunks_left_out %}
+Warning: {{ chunks_left_out }} lower-priority part(s) were not read because of the MAX_CHUNKS limit - say so in the summary.{% endif %}
+{% for notes in chunk_notes %}
+--- Notes for part {{ forloop.counter }} of {{ chunk_notes|length }} ---
+{{ notes }}
+{% endfor %}{% endautoescape %}

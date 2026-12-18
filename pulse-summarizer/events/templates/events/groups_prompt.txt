@@ -1,0 +1,11 @@
+{% comment %}
+  Prompt for `summarize_now --all`: one chunk of GROUPED events.
+  Used for every chunk ("map" step), and on its own when everything fits in one chunk.
+{% endcomment %}{% autoescape off %}Events from {{ period_start|date:"Y-m-d H:i" }} to {{ period_end|date:"Y-m-d H:i" }}
+Total events: {{ event_count }}{% if routine_event_count %}
+Not listed: {{ routine_event_count }} one-off routine info events.{% endif %}{% if chunk_total > 1 %}
+This is part {{ chunk_number }} of {{ chunk_total }} - the events are ranked, so part 1 has the most important ones.{% endif %}
+
+Grouped events ("x37" = happened 37 times), most important first:
+{% for group in groups %}- [{{ group.level }}] {{ group.source }}: {{ group.message }} x{{ group.count }} ({{ group.first_seen|date:"m-d H:i" }} to {{ group.last_seen|date:"m-d H:i" }})
+{% endfor %}{% endautoescape %}

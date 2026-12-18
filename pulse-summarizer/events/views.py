@@ -21,6 +21,7 @@ def summary_to_dict(summary):
         "model": summary.model,
         "input_tokens": summary.input_tokens,
         "output_tokens": summary.output_tokens,
+        "chunk_count": summary.chunk_count,
         "created_at": summary.created_at.isoformat(),
     }
 
