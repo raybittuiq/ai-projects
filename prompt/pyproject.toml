@@ -1,0 +1,22 @@
+[project]
+name = "prompt"
+version = "0.1.0"
+description = "A playground for writing prompts and trying them on an OpenAI model."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = ["openai>=1.0"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+# These are scripts, not a library - there's nothing to build or install.
+package = false
+# Safe-chain rejects packages younger than its minimum age; resolve against
+# releases at least ~2 weeks old so `uv lock` passes without disabling it.
+exclude-newer = "2026-12-10T00:00:00Z"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Lets the tests do `import main` from the project folder.
+pythonpath = ["."]
