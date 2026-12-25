@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "A playground for writing prompts and trying them on an OpenAI model."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = ["openai>=1.0"]
+dependencies = [
+    "openai>=1.0",
+    "python-dotenv>=1.0",
+]
 
 [dependency-groups]
 dev = ["pytest>=8"]

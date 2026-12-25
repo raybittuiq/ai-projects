@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import openai
+from dotenv import load_dotenv
 
 # ---------------------------------------------------------------------------
 # Settings - change these to experiment
@@ -31,6 +32,9 @@ TIMEOUT_SECONDS = 60
 # The file with the system prompt: instructions on HOW the model should answer.
 # Path(__file__).parent is this folder, so it works from wherever you run it.
 PROMPT_FILE = Path(__file__).parent / "prompts" / "starter.txt"
+
+# The .env file at the root of ai-projects, shared by all projects. It holds OPENAI_API_KEY.
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +78,10 @@ def main():
     if not question:
         print('usage: uv run main.py "your question"', file=sys.stderr)
         return 2
+
+    # Copy the values from .env into the environment.
+    # A key that is already set in your shell wins over the one in the file.
+    load_dotenv(ENV_FILE)
 
     system_prompt = PROMPT_FILE.read_text()
 

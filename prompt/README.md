@@ -7,7 +7,7 @@ A playground for writing prompts and trying them on an OpenAI model (`gpt-6-luna
 ```bash
 cd prompt
 uv sync
-export OPENAI_API_KEY='sk-...'   # or keep it in the Keychain and export from there
+# put OPENAI_API_KEY in the .env file at the root of ai-projects (see ../.env.example)
 ```
 
 ## Usage

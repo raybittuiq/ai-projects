@@ -7,7 +7,7 @@ Ask an OpenAI model (default `gpt-6-luna`) a question from the terminal and stre
 ```bash
 cd llm-cli-qa
 uv sync
-export OPENAI_API_KEY='sk-...'   # or keep it in the Keychain and export from there
+# put OPENAI_API_KEY in the .env file at the root of ai-projects (see ../.env.example)
 ```
 
 ## Usage
