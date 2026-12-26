@@ -25,4 +25,5 @@ My personal AI projects. Each project lives in its own folder at the repo root
 - The machine's package-age check (safe-chain) blocks brand-new releases. Each
   project sets `[tool.uv] exclude-newer` in `pyproject.toml` instead of turning
   the check off.
-- The OpenAI API key comes from the `OPENAI_API_KEY` environment variable. Never commit it.
+- The OpenAI API key is `OPENAI_API_KEY` in the `.env` file at the repo root. Every project loads
+  that file with `python-dotenv`. Git ignores it. Never commit it.

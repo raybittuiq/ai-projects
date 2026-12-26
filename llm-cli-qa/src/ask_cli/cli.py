@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 import openai
+from dotenv import load_dotenv
 
 # ---------------------------------------------------------------------------
 # Settings - change these to experiment
@@ -46,6 +47,10 @@ DEFAULT_EFFORT = "medium"
 # without --effort, we switch effort to "none" for you.
 MIN_TEMPERATURE = 0.0
 MAX_TEMPERATURE = 2.0
+
+# The .env file at the root of ai-projects, shared by all projects. It holds OPENAI_API_KEY.
+# This file is llm-cli-qa/src/ask_cli/cli.py, so the root is 3 folders above ask_cli/.
+ENV_FILE = Path(__file__).resolve().parent.parent.parent.parent / ".env"
 
 # In interactive mode (-i) we stop after this many questions,
 # so the loop can never run forever by accident.
@@ -357,12 +362,16 @@ def main(argv=None):
 
     response_format = build_response_format(json_schema)
 
+    # Copy the values from the root .env into the environment.
+    # A key that is already set in your shell wins over the one in the file.
+    load_dotenv(ENV_FILE)
+
     # 3. Create the client. It reads OPENAI_API_KEY from the environment by itself,
     #    and complains straight away if the key isn't set.
     try:
         client = openai.OpenAI()
     except openai.OpenAIError:
-        print("error: no API key found - set OPENAI_API_KEY", file=sys.stderr)
+        print("error: no API key found - set OPENAI_API_KEY in the root .env file", file=sys.stderr)
         return 1
 
     # 4. Load earlier messages (empty list if this is a new conversation).

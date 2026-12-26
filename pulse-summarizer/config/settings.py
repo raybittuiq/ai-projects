@@ -10,9 +10,15 @@ import os
 from pathlib import Path
 
 from celery.schedules import crontab
+from dotenv import load_dotenv
 
 # The folder that holds manage.py.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Copy the values from the .env file at the root of ai-projects (shared by all
+# projects, holds OPENAI_API_KEY) into the environment. This must run before the
+# os.environ.get(...) lines below. Values already set in your shell win.
+load_dotenv(BASE_DIR.parent / ".env")
 
 
 # ---------------------------------------------------------------------------

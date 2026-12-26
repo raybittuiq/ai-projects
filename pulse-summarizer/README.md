@@ -87,7 +87,7 @@ You need Docker Desktop running (for Postgres and Redis) and an OpenAI key.
 cd pulse-summarizer
 uv sync                                   # install Django, Celery, OpenAI SDK...
 docker compose up -d                      # start Postgres + Redis in the background
-export OPENAI_API_KEY='sk-...'
+# put OPENAI_API_KEY in the .env file at the root of ai-projects (see ../.env.example)
 
 uv run python manage.py migrate           # create the tables in Postgres
 uv run python manage.py seed_events       # 50 fake events in the last hour
@@ -101,7 +101,7 @@ uv run python manage.py createsuperuser   # once, to log in to /admin/
 uv run python manage.py runserver         # http://localhost:8000/api/summaries/latest/
 ```
 
-Run the real hourly job (in a second terminal, with OPENAI_API_KEY set there too):
+Run the real hourly job (in a second terminal):
 
 ```bash
 # -B also starts Celery Beat inside the worker - fine for local development.
@@ -172,7 +172,7 @@ prompt template is used: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - At most `MAX_EVENTS_PER_SUMMARY` events go into one prompt, so the prompt can't
   grow without limit.
 - The LLM call has a timeout and a small, fixed number of retries.
-- The OpenAI key comes from the `OPENAI_API_KEY` environment variable - never committed.
+- The OpenAI key comes from `OPENAI_API_KEY` in the root `.env` file - never committed.
 
 ## Not in Phase 1
 
