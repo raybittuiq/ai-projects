@@ -1,6 +1,6 @@
 # embedings
 
-Turns 10 small documents into embedding vectors with OpenAI
+Turns small documents into embedding vectors with OpenAI
 (`text-embedding-3-small`) and saves them in `output/embeddings.json`.
 
 ## Setup
