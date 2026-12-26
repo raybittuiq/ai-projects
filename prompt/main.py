@@ -7,31 +7,21 @@ Example:
     uv run main.py "What is a vector database?"
 """
 
+import json
 import sys
 from pathlib import Path
 
 import openai
 from dotenv import load_dotenv
 
+from builder import build_prompt
+from multimodal_tester import run_prompt_test
+from prompts import PROMPT_PATTERNS
+from tests.test_prompt import run_test_suite
+
 # ---------------------------------------------------------------------------
 # Settings - change these to experiment
 # ---------------------------------------------------------------------------
-
-# Which OpenAI model answers.
-MODEL = "gpt-6-luna"
-
-# The most tokens (small word-pieces) the model may write, hidden thinking included.
-MAX_TOKENS = 4000
-
-# How hard the model thinks before answering: "none", "low", "medium" or "high".
-EFFORT = "low"
-
-# Give up on a call after this many seconds instead of waiting forever.
-TIMEOUT_SECONDS = 60
-
-# The file with the system prompt: instructions on HOW the model should answer.
-# Path(__file__).parent is this folder, so it works from wherever you run it.
-PROMPT_FILE = Path(__file__).parent / "prompts" / "starter.txt"
 
 # The .env file at the root of ai-projects, shared by all projects. It holds OPENAI_API_KEY.
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
@@ -41,31 +31,43 @@ ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 # Talking to the model
 # ---------------------------------------------------------------------------
 
-def ask_model(client, system_prompt, question):
-    """Send the system prompt and the question, and return the answer text."""
-    response = client.chat.completions.create(
-        model=MODEL,
-        messages=[
-            # "developer" is OpenAI's newer name for the "system" role.
-            {"role": "developer", "content": system_prompt},
-            {"role": "user", "content": question},
-        ],
-        max_completion_tokens=MAX_TOKENS,
-        reasoning_effort=EFFORT,
-    )
 
-    # We asked for one answer, so it's choices[0].
-    choice = response.choices[0]
+def run_pattern_catalog_demo():
+    print("=" * 70)
+    print("  PROMPT PATTERN CATALOG")
+    print("=" * 70)
 
-    # When the model declines, the reason is in "refusal" and "content" is empty.
-    if choice.message.refusal:
-        return "[refused: " + choice.message.refusal + "]"
+    for name, pattern in PROMPT_PATTERNS.items():
+        print(f"\n  [{name}] {pattern['name']}")
+        print(f"    {pattern['description']}")
+        print(f"    Variables: {', '.join(pattern['variables'])}")
+        print(f"    Recommended temp: {pattern['temperature']}")
 
-    # "length" means the model hit MAX_TOKENS before it finished.
-    if choice.finish_reason == "length":
-        print("[the answer was cut off because it hit MAX_TOKENS]", file=sys.stderr)
 
-    return choice.message.content
+def run_single_prompt_demo():
+    print(f"\n{'=' * 70}")
+    print("  SINGLE PROMPT BUILD + TEST")
+    print("=" * 70)
+
+    prompt = build_prompt("persona", {
+        "role": "a senior DevOps engineer at Netflix",
+        "experience": "8 years of infrastructure automation",
+        "style": "direct and practical",
+        "priority": "reliability over speed",
+        "task": "Explain why container orchestration matters for microservices.",
+    })
+
+    print(f"\n  System message:\n    {prompt['system']}")
+    print(f"\n  User message:\n    {prompt['user'][:200]}...")
+    print(f"\n  Temperature: {prompt['temperature']}")
+    print(f"\n  Pattern metadata: {json.dumps(prompt['metadata'], indent=4)}")
+
+    results = run_prompt_test(prompt)
+    for model, result in results.items():
+        print(f"\n  [{model}]")
+        print(f"    Response: {result['response'][:100]}...")
+        print(f"    Tokens: {result['tokens']}")
+        print(f"    Latency: {result['api_latency_ms']}ms")
 
 
 # ---------------------------------------------------------------------------
@@ -73,29 +75,11 @@ def ask_model(client, system_prompt, question):
 # ---------------------------------------------------------------------------
 
 def main():
-    # sys.argv[0] is the script name; everything after it is the question.
-    question = " ".join(sys.argv[1:]).strip()
-    if not question:
-        print('usage: uv run main.py "your question"', file=sys.stderr)
-        return 2
 
-    # Copy the values from .env into the environment.
-    # A key that is already set in your shell wins over the one in the file.
     load_dotenv(ENV_FILE)
-
-    system_prompt = PROMPT_FILE.read_text()
-
-    try:
-        # The client reads OPENAI_API_KEY from the environment by itself,
-        # and raises an error if the key isn't set.
-        client = openai.OpenAI(timeout=TIMEOUT_SECONDS)
-        answer = ask_model(client, system_prompt, question)
-    except openai.OpenAIError as error:
-        # OpenAIError covers every SDK failure: missing key, no internet, rate limit...
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-
-    print(answer)
+    run_pattern_catalog_demo()
+    run_single_prompt_demo()
+    run_test_suite()
     return 0
 
 
